@@ -10,6 +10,20 @@ WINNING_THREAT = 5000 # I have a single gap in a line and it is my turn
 TIME_LIMIT = 1.5
 WIN_SCORE = 100000
 SCORE_BLOCK_WEIGHT = 0.3
+TRAP_BONUS = (0, 5, 15)
+
+
+CELL_LINES = {} # all possible winning lines on the board
+
+for r in range(BOARD_SIZE):
+    for c in range(BOARD_SIZE):
+        lines_through_square = []
+
+        for line in LINES[WIN_LENGTH]:      # every row, column and diagonal
+            if (r, c) in line:              # does this line pass through square (r, c)?
+                lines_through_square.append(line)
+
+        CELL_LINES[(r, c)] = lines_through_square
 
 #---------------------------------------------------------------------------
 # HELPERS
@@ -80,6 +94,31 @@ def winner_from_owners(owners, last_mover): # returns if someone won, equivalent
         return last_mover
     return 0
 
+# returns how beneficial would be to lift the top piece at (r,c) for beneficiary? 
+# returns 2 for a strong trap (top piece cannot move, the opponent would win), 1 for weak trap and 0 for none
+def trap_level(board, owners, sizes, r, c, beneficiary, beneficiary_max):
+    if piece_below_top(board, r, c, sizes[r, c]) != beneficiary:
+        return 0
+    level = 0
+    for line in CELL_LINES[(r, c)]:
+        if any(owners[a, b] == OBSTACLE for a, b in line):
+            continue
+        # count beneficiary's pieces in this line as if (r, c) were revealed
+        cnt = sum(1 for a, b in line if (a, b) == (r, c) or owners[a, b] == beneficiary)
+        if cnt == WIN_LENGTH:
+            return 2  # lifting loses immediately
+        if cnt == WIN_LENGTH - 1:
+            gap = None
+            for a, b in line:
+                if (a, b) == (r, c):
+                    continue  # the square being uncovered
+                if owners[a, b] != beneficiary:
+                    gap = (a, b) # the missing square
+                    break
+            if can_fill(owners, sizes, gap[0], gap[1], beneficiary, beneficiary_max):
+                level = 1  # lifting gives them a winning threat
+    return level
+
 #---------------------------------------------------------------------------
 # HEURISTIC
 #---------------------------------------------------------------------------
@@ -90,7 +129,7 @@ def evaluate(board, reserves, player, opponent, turn = None, owners = None, size
     # 2. Score decreases by the numner of squares the opponent owns in lines where I have no square and there are no obstacles
     # 3. Score fluctuations in 1 and 2 depend on whether or not the pieces can be covered by the other player (0,5 if yes, 1 if no)
     # 4. Score is increased if next turn player can fill the 4th square
-    # 5. TO-DO Pin pieces in place that would allow the opponent to win if moved (a piece that hides an opponent piece that would form a line otherwise)
+    # 5. Pin pieces in place that would allow the opponent to win if moved (a piece that hides an opponent piece that would form a line otherwise)
     # 6. Points for pieces visible on the board, remove points for opponent pieces 
     # 7. Use lines where my opponent has a piece, but I could cover it with a larger piece
 
@@ -184,8 +223,12 @@ def evaluate(board, reserves, player, opponent, turn = None, owners = None, size
             owner = owners[r, c]
             if owner == player:
                 score += int(sizes[r, c]) + 1
+                t = trap_level(board, owners, sizes, r, c, opponent, opp_max)
+                score -= TRAP_BONUS[t] * (int(sizes[r, c]) + 1)     # my piece trapped: bad for me
             elif owner == opponent:
                 score -= int(sizes[r, c]) + 1
+                t = trap_level(board, owners, sizes, r, c, player, my_max)
+                score += TRAP_BONUS[t] * (int(sizes[r, c]) + 1)     # their piece trapped: good for me
             # elif pinned.contains(board[r,c, sizes[r,c]]):
             #     score -= 1000 # decrease score by a lot for a move that reveals a piece in a winning line
     score += int(reserves[player, LARGE]) * 2
