@@ -114,7 +114,7 @@ def trap_level(board, owners, sizes, r, c, beneficiary, beneficiary_max):
                     continue  # the square being uncovered
                 if owners[a, b] != beneficiary:
                     gap = (a, b) # the missing square
-                    break
+                    break 
             if can_fill(owners, sizes, gap[0], gap[1], beneficiary, beneficiary_max):
                 level = 1  # lifting gives them a winning threat
     return level
