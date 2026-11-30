@@ -73,13 +73,6 @@ def threat_score(n):
             return THREAT_BONUS
         return 0
 
-# def get_stack(board, r,c): # returns the pieces on (r,c from bottom to top) as [(Player, size), (Player, size)....]
-#     if board[r, c, SMALL] == OBSTACLE:
-#         return []
-#     for s in (SMALL, MEDIUM, LARGE):
-#         if board[r, c, s] != EMPTY:
-#             return [(int(board[r, c, s]), s)]
-
 def piece_below_top(board, r, c, top_size): # what piece is revealed if the top piece at (r,c) moves
     for s in range(top_size - 1, -1, -1):      # next size down, then the one below
         if board[r, c, s] != EMPTY:
@@ -249,9 +242,11 @@ def max_value(board, reserves, player, opponent, alpha, beta, depth, deadline):
     owners, sizes = top_view(board)
     winner = winner_from_owners(owners, opponent) 
     if winner == opponent:
-        return -WIN_SCORE
+        #return -WIN_SCORE
+        return -(WIN_SCORE + depth) # losing sooner (more depth left) is worse
     if winner == player:
-        return WIN_SCORE
+        #return WIN_SCORE
+        return WIN_SCORE + depth # winning sooner is better
     if depth == 0:
         return evaluate(board, reserves, player, opponent, turn = player, owners = owners, sizes = sizes)
 
