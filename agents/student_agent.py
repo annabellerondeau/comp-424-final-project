@@ -1,6 +1,6 @@
 from agents.agent import Agent
 from store import register_agent
-from helpers import (get_valid_moves, execute_move, check_winner, copy_state, top_view, has_line, LINES)
+from helpers import (get_valid_moves, execute_move, check_winner, copy_state, top_view, has_line, LINES, state_key)
 from constants import *
 import time
 
@@ -11,7 +11,8 @@ TIME_LIMIT = 1.5
 WIN_SCORE = 100000
 SCORE_BLOCK_WEIGHT = 0.3
 TRAP_BONUS = (0, 5, 15)
-
+REPEAT_PENALTY = 30 # repeating a move that was already done is penalized
+FREE_LARGE_WEIGHT = 25
 
 CELL_LINES = {} # all possible winning lines on the board
 
@@ -87,6 +88,38 @@ def winner_from_owners(owners, last_mover): # returns if someone won, equivalent
         return last_mover
     return 0
 
+# def has_winning_move(board, reserves, who, owners, sizes): # true if who, whose turn it is, can complete the line in one move
+#     for line in LINES[WIN_LENGTH]:
+#         # lines through the obstacle can never be completed
+#         if any(owners[r, c] == OBSTACLE for r, c in line):
+#             continue
+
+#         # only a line where `who` already holds all squares but one can be completed now
+#         owned = 0
+#         gap = None
+#         for r, c in line:
+#             if owners[r, c] == who:
+#                 owned += 1
+#             else:
+#                 gap = (r, c)
+#         if owned != WIN_LENGTH - 1:
+#             continue
+#         gr, gc = gap
+
+#         # a piece from the reserve that fits on the gap wins
+#         for size in (SMALL, MEDIUM, LARGE):
+#             if reserves[who, size] > 0:
+#                 if owners[gr, gc] == EMPTY or size > sizes[gr, gc]:
+#                     return True
+
+#         #  try moving one of our board pieces onto the gap and check the real result (the piece might come from this same line, or lifting it might uncover an opponent's line)   
+#         for move in get_valid_moves(board, reserves, who):
+#             if move.src is not None and move.dest == (gr, gc):
+#                 next_board, _ = after(board, reserves, who, move)
+#                 if check_winner(next_board, who) == who:
+#                     return True
+#     return False
+
 # returns how beneficial would be to lift the top piece at (r,c) for beneficiary? 
 # returns 2 for a strong trap (top piece cannot move, the opponent would win), 1 for weak trap and 0 for none
 def trap_level(board, owners, sizes, r, c, beneficiary, beneficiary_max):
@@ -125,6 +158,7 @@ def evaluate(board, reserves, player, opponent, turn = None, owners = None, size
     # 5. Pin pieces in place that would allow the opponent to win if moved (a piece that hides an opponent piece that would form a line otherwise)
     # 6. Points for pieces visible on the board, remove points for opponent pieces 
     # 7. Use lines where my opponent has a piece, but I could cover it with a larger piece
+    # 8. Keep track of number of large pieces opponent has and block them so that they can no longer block my lines with their large
 
     if owners is None: # Only recompute if the objects are not passed as argument (expensive computation)
         owners, sizes = top_view(board)
@@ -137,9 +171,15 @@ def evaluate(board, reserves, player, opponent, turn = None, owners = None, size
     # Squares missing to form a line:
     my_gaps = set()     
     their_gaps = set()
+    my_line_gaps = set()
+    their_line_gaps = set()
 
     # Pinned pieces not to move
     # pinned = set()
+
+    # Free larges
+    my_free_larges = 0
+    their_free_larges = 0
 
     for line in LINES[WIN_LENGTH]:
         # a player can never win with a line that has an obstacle
@@ -190,11 +230,13 @@ def evaluate(board, reserves, player, opponent, turn = None, owners = None, size
 
         if my_count == WIN_LENGTH - 1:
             gap = next((r, c) for r, c in line if owners[r, c] != player)
+            my_line_gaps.add(gap)
             if can_fill(owners, sizes, gap[0], gap[1], player, my_max):
                 my_gaps.add(gap)
 
         if their_count == WIN_LENGTH - 1:
             gap = next((r, c) for r, c in line if owners[r, c] != opponent)
+            their_line_gaps.add(gap)
             if can_fill(owners, sizes, gap[0], gap[1], opponent, opp_max):
                 their_gaps.add(gap)
 
@@ -218,14 +260,20 @@ def evaluate(board, reserves, player, opponent, turn = None, owners = None, size
                 score += int(sizes[r, c]) + 1
                 t = trap_level(board, owners, sizes, r, c, opponent, opp_max)
                 score -= TRAP_BONUS[t] * (int(sizes[r, c]) + 1)     # my piece trapped: bad for me
+                if sizes[r, c] == LARGE and t == 0 and (r, c) not in their_line_gaps:
+                    my_free_larges += 1
             elif owner == opponent:
                 score -= int(sizes[r, c]) + 1
                 t = trap_level(board, owners, sizes, r, c, player, my_max)
                 score += TRAP_BONUS[t] * (int(sizes[r, c]) + 1)     # their piece trapped: good for me
-            # elif pinned.contains(board[r,c, sizes[r,c]]):
-            #     score -= 1000 # decrease score by a lot for a move that reveals a piece in a winning line
-    score += int(reserves[player, LARGE]) * 2
-    score -= int(reserves[opponent, LARGE]) * 2
+                if sizes[r, c] == LARGE and t == 0 and (r, c) not in my_line_gaps:
+                    their_free_larges += 1
+
+    # score += int(reserves[player, LARGE]) * 2
+    # score -= int(reserves[opponent, LARGE]) * 2
+    my_free_larges += int(reserves[player, LARGE])
+    their_free_larges += int(reserves[opponent, LARGE])
+    score += FREE_LARGE_WEIGHT * (my_free_larges - their_free_larges)
     return score
 
 #---------------------------------------------------------------------------
@@ -248,6 +296,8 @@ def max_value(board, reserves, player, opponent, alpha, beta, depth, deadline):
         #return WIN_SCORE
         return WIN_SCORE + depth # winning sooner is better
     if depth == 0:
+        # if has_winning_move(board, reserves, player, owners, sizes):
+        #     return WIN_SCORE - 1 
         return evaluate(board, reserves, player, opponent, turn = player, owners = owners, sizes = sizes)
 
     for move in order_moves(board, get_valid_moves(board, reserves, player), player):
@@ -268,6 +318,8 @@ def min_value(board, reserves, player, opponent, alpha, beta, depth, deadline):
     if winner == opponent:
         return -WIN_SCORE
     if depth == 0:
+        # if has_winning_move(board, reserves, opponent, owners, sizes):
+        #     return -(WIN_SCORE - 1)
         return evaluate(board, reserves, player, opponent, turn = opponent, owners = owners, sizes = sizes)
 
     for move in order_moves(board, get_valid_moves(board, reserves, opponent), opponent):
@@ -277,7 +329,7 @@ def min_value(board, reserves, player, opponent, alpha, beta, depth, deadline):
             return alpha
     return beta
 
-def alpha_beta_decision(board, reserves, player, opponent, depth, deadline, first_move):
+def alpha_beta_decision(board, reserves, player, opponent, depth, deadline, first_move, seen):
     moves = get_valid_moves(board, reserves, player)
 
     if first_move is not None:
@@ -291,19 +343,21 @@ def alpha_beta_decision(board, reserves, player, opponent, depth, deadline, firs
         next_board, next_reserves = after(board, reserves, player, move)
         value = min_value(next_board, next_reserves, player, opponent,
                             alpha, beta, depth - 1, deadline)
+        repeats = seen.get(state_key(next_board, next_reserves, opponent), 0)
+        value -= REPEAT_PENALTY * repeats          # the more often seen, the less attractive
         if value > alpha:
             alpha = value
             best_move = move
     return best_move, alpha
 
-def iterative_deepening(board, reserves, player, opponent):
+def iterative_deepening(board, reserves, player, opponent, seen):
     deadline = time.perf_counter() + TIME_LIMIT
     best_move = None
     depth = 1
     completed_depth = 0
     try:
         while True:
-            best_move, value = alpha_beta_decision(board, reserves, player, opponent, depth, deadline, best_move)
+            best_move, value = alpha_beta_decision(board, reserves, player, opponent, depth, deadline, best_move, seen)
             completed_depth = depth
             if value >= WIN_SCORE or value <= -WIN_SCORE:
                 break
@@ -336,6 +390,7 @@ class StudentAgent(Agent):
         within INIT_TIME_LIMIT seconds."""
         super().__init__()
         self.name = "StudentAgent"
+        self.seen = {} 
 
     def step(self, board, reserves, player, opponent):
         """Return the Move you want to play.
@@ -344,8 +399,14 @@ class StudentAgent(Agent):
                player, opponent - your player number (1 or 2) and the other one.
         Agent.step in agents/agent.py explains each argument and the time limit.
         """
-        search_move = iterative_deepening(board, reserves, player, opponent)
+        key = state_key(board, reserves, player)
+        self.seen[key] = self.seen.get(key, 0) + 1
+
+        search_move = iterative_deepening(board, reserves, player, opponent, self.seen)
         if search_move is not None:
+            next_board, next_reserves = after(board, reserves, player, search_move)
+            key = state_key(next_board, next_reserves, opponent)
+            self.seen[key] = self.seen.get(key, 0) + 1
             return search_move
         
         moves = get_valid_moves(board, reserves, player)
