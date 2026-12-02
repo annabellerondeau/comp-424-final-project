@@ -283,7 +283,7 @@ def evaluate(board, reserves, player, opponent, turn = None, owners = None, size
 class TimeUp(Exception):
     pass
 
-def max_value(board, reserves, player, opponent, alpha, beta, depth, deadline):
+def max_value(board, reserves, player, opponent, alpha, beta, depth, deadline, ply):
     if time.perf_counter() > deadline:
         raise TimeUp()
 
@@ -295,41 +295,51 @@ def max_value(board, reserves, player, opponent, alpha, beta, depth, deadline):
     if winner == player:
         #return WIN_SCORE
         return WIN_SCORE + depth # winning sooner is better
+    if ply >= MAX_PLIES:
+        return 0
+    moves = get_valid_moves(board, reserves, player)
+    if not moves and ALLOW_MOVES:
+        return -(WIN_SCORE + depth)
     if depth == 0:
         # if has_winning_move(board, reserves, player, owners, sizes):
         #     return WIN_SCORE - 1 
         return evaluate(board, reserves, player, opponent, turn = player, owners = owners, sizes = sizes)
 
-    for move in order_moves(board, get_valid_moves(board, reserves, player), player):
+    for move in order_moves(board, moves, player):
         next_board, next_reserves = after(board, reserves, player, move)
-        alpha = max(alpha, min_value(next_board, next_reserves, player, opponent, alpha, beta, depth - 1, deadline))
+        alpha = max(alpha, min_value(next_board, next_reserves, player, opponent, alpha, beta, depth - 1, deadline, ply + 1))
         if alpha >= beta:
             return beta
     return alpha
 
-def min_value(board, reserves, player, opponent, alpha, beta, depth, deadline):
+def min_value(board, reserves, player, opponent, alpha, beta, depth, deadline, ply):
     if time.perf_counter() > deadline:
             raise TimeUp()
     
     owners, sizes = top_view(board)
     winner = winner_from_owners(owners, player) # player just moved so we pass as arg
     if winner == player:
-        return WIN_SCORE
+        return WIN_SCORE + depth
     if winner == opponent:
-        return -WIN_SCORE
+        return -(WIN_SCORE + depth)
+    if ply >= MAX_PLIES:
+        return 0
+    moves = get_valid_moves(board, reserves, opponent)
+    if not moves and ALLOW_MOVES:
+        return WIN_SCORE + depth
     if depth == 0:
         # if has_winning_move(board, reserves, opponent, owners, sizes):
         #     return -(WIN_SCORE - 1)
         return evaluate(board, reserves, player, opponent, turn = opponent, owners = owners, sizes = sizes)
 
-    for move in order_moves(board, get_valid_moves(board, reserves, opponent), opponent):
+    for move in order_moves(board, moves, opponent):
         next_board, next_reserves = after(board, reserves, opponent, move)
-        beta = min(beta, max_value(next_board, next_reserves, player, opponent, alpha, beta, depth - 1, deadline))
+        beta = min(beta, max_value(next_board, next_reserves, player, opponent, alpha, beta, depth - 1, deadline, ply + 1))
         if alpha >= beta:
             return alpha
     return beta
 
-def alpha_beta_decision(board, reserves, player, opponent, depth, deadline, first_move, seen):
+def alpha_beta_decision(board, reserves, player, opponent, depth, deadline, first_move, seen, ply):
     moves = get_valid_moves(board, reserves, player)
 
     if first_move is not None:
@@ -340,24 +350,26 @@ def alpha_beta_decision(board, reserves, player, opponent, depth, deadline, firs
     alpha = float("-inf")
     beta = float("inf")
     for move in moves:
+        if time.perf_counter() >= deadline:
+            raise TimeUp()
         next_board, next_reserves = after(board, reserves, player, move)
-        value = min_value(next_board, next_reserves, player, opponent,
-                            alpha, beta, depth - 1, deadline)
         repeats = seen.get(state_key(next_board, next_reserves, opponent), 0)
-        value -= REPEAT_PENALTY * repeats          # the more often seen, the less attractive
+        penalty = REPEAT_PENALTY * repeats
+        value = min_value(next_board, next_reserves, player, opponent,
+                            alpha + penalty, beta, depth - 1, deadline, ply + 1)
+        value -= penalty
         if value > alpha:
             alpha = value
             best_move = move
     return best_move, alpha
 
-def iterative_deepening(board, reserves, player, opponent, seen):
-    deadline = time.perf_counter() + TIME_LIMIT
+def iterative_deepening(board, reserves, player, opponent, seen, ply, deadline):
     best_move = None
     depth = 1
     completed_depth = 0
     try:
         while True:
-            best_move, value = alpha_beta_decision(board, reserves, player, opponent, depth, deadline, best_move, seen)
+            best_move, value = alpha_beta_decision(board, reserves, player, opponent, depth, deadline, best_move, seen, ply)
             completed_depth = depth
             if value >= WIN_SCORE or value <= -WIN_SCORE:
                 break
@@ -391,6 +403,7 @@ class StudentAgent(Agent):
         super().__init__()
         self.name = "StudentAgent"
         self.seen = {} 
+        self.turn_count = 0
 
     def step(self, board, reserves, player, opponent):
         """Return the Move you want to play.
@@ -399,48 +412,18 @@ class StudentAgent(Agent):
                player, opponent - your player number (1 or 2) and the other one.
         Agent.step in agents/agent.py explains each argument and the time limit.
         """
+        deadline = time.perf_counter() + TIME_LIMIT
+        ply = 2 * self.turn_count + player - 1
+        self.turn_count += 1
+        fallback = get_valid_moves(board, reserves, player)[0]
         key = state_key(board, reserves, player)
         self.seen[key] = self.seen.get(key, 0) + 1
 
-        search_move = iterative_deepening(board, reserves, player, opponent, self.seen)
+        search_move = iterative_deepening(board, reserves, player, opponent, self.seen, ply, deadline)
         if search_move is not None:
             next_board, next_reserves = after(board, reserves, player, search_move)
             key = state_key(next_board, next_reserves, opponent)
             self.seen[key] = self.seen.get(key, 0) + 1
             return search_move
         
-        moves = get_valid_moves(board, reserves, player)
-        survivors = []
-        safe = []
-
-        for move in moves:
-            next_board, next_reserves = after(board, reserves, player, move)
-            winner = check_winner(next_board, player)
-
-            if winner == player:
-                return move
-            if winner == opponent:
-                # Moving a top piece can reveal the opponent's completed line.
-                # That loss has priority over any line made by this move.
-                continue
-
-            candidate = (move, next_board, next_reserves)
-            survivors.append(candidate)
-            if not opponent_has_immediate_win(next_board, next_reserves, opponent):
-                safe.append(candidate)
-
-        # If every move permits an immediate opponent win, still prefer a move
-        # that does not itself lose by the uncovering rule.  This fallback also
-        # guarantees a legal move if no alternative exists.
-        pool = safe or survivors
-        if not pool:
-            return moves[0]
-
-        best_move = pool[0][0]
-        best_score = evaluate(pool[0][1], pool[0][2], player, opponent)
-        for move, next_board, next_reserves in pool[1:]:
-            score = evaluate(next_board, next_reserves, player, opponent)
-            if score > best_score:
-                best_move, best_score = move, score
-
-        return best_move
+        return fallback
