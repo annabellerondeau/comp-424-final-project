@@ -88,37 +88,23 @@ def winner_from_owners(owners, last_mover): # returns if someone won, equivalent
         return last_mover
     return 0
 
-# def has_winning_move(board, reserves, who, owners, sizes): # true if who, whose turn it is, can complete the line in one move
-#     for line in LINES[WIN_LENGTH]:
-#         # lines through the obstacle can never be completed
-#         if any(owners[r, c] == OBSTACLE for r, c in line):
-#             continue
-
-#         # only a line where `who` already holds all squares but one can be completed now
-#         owned = 0
-#         gap = None
-#         for r, c in line:
-#             if owners[r, c] == who:
-#                 owned += 1
-#             else:
-#                 gap = (r, c)
-#         if owned != WIN_LENGTH - 1:
-#             continue
-#         gr, gc = gap
-
-#         # a piece from the reserve that fits on the gap wins
-#         for size in (SMALL, MEDIUM, LARGE):
-#             if reserves[who, size] > 0:
-#                 if owners[gr, gc] == EMPTY or size > sizes[gr, gc]:
-#                     return True
-
-#         #  try moving one of our board pieces onto the gap and check the real result (the piece might come from this same line, or lifting it might uncover an opponent's line)   
-#         for move in get_valid_moves(board, reserves, who):
-#             if move.src is not None and move.dest == (gr, gc):
-#                 next_board, _ = after(board, reserves, who, move)
-#                 if check_winner(next_board, who) == who:
-#                     return True
-#     return False
+# Can `who` fill `gap` with a reserve piece or a top piece NOT in `line`?"""
+def can_fill_from_outside(reserves, owners, sizes, line, gap, who):
+    gr, gc = gap
+    if owners[gr, gc] == EMPTY:
+        need = -1  # any size fits on an empty square
+    elif owners[gr, gc] == 3 - who:
+        need = sizes[gr, gc] # must be strictly larger than the piece there
+    else:
+        return False # obstacle (or own piece)
+    for size in (SMALL, MEDIUM, LARGE):
+        if size > need and reserves[who, size] > 0:
+            return True
+    for r in range(BOARD_SIZE):
+        for c in range(BOARD_SIZE):
+            if (r, c) not in line and owners[r, c] == who and sizes[r, c] > need:
+                return True
+    return False
 
 # returns how beneficial would be to lift the top piece at (r,c) for beneficiary? 
 # returns 2 for a strong trap (top piece cannot move, the opponent would win), 1 for weak trap and 0 for none
@@ -231,14 +217,14 @@ def evaluate(board, reserves, player, opponent, turn = None, owners = None, size
         if my_count == WIN_LENGTH - 1:
             gap = next((r, c) for r, c in line if owners[r, c] != player)
             my_line_gaps.add(gap)
-            if can_fill(owners, sizes, gap[0], gap[1], player, my_max):
+            if can_fill_from_outside(reserves, owners, sizes, line, gap, player):
                 my_gaps.add(gap)
 
         if their_count == WIN_LENGTH - 1:
             gap = next((r, c) for r, c in line if owners[r, c] != opponent)
             their_line_gaps.add(gap)
-            if can_fill(owners, sizes, gap[0], gap[1], opponent, opp_max):
-                their_gaps.add(gap)
+            if can_fill_from_outside(reserves, owners, sizes, line, gap, opponent):
+                    their_gaps.add(gap)
 
     # Update if the next move is a threat for the opponent
 
