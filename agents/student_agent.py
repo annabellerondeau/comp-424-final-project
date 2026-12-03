@@ -46,12 +46,12 @@ def opponent_has_immediate_win(board, reserves, opponent): # return if the oppon
 
 def largest_available_size(owners, sizes, reserves, who):
     for size in (LARGE, MEDIUM, SMALL):
-        if reserves[who, size] > 0:
+        if reserves[who][size] > 0:
             return size # return largest size in the reserve
         if ALLOW_MOVES: # return largest size currently on the board that could be moved
             for r in range(BOARD_SIZE):
                 for c in range(BOARD_SIZE):
-                    if owners[r, c] == who and sizes[r, c] == size:
+                    if owners[r][c] == who and sizes[r][c] == size:
                         return size
     return -1
 
@@ -60,10 +60,10 @@ def can_be_covered(piece_size, opponent_max_size): # returns trye if the oponent
 
 
 def can_fill(owners, sizes, r, c, who, who_max): # can who place a piece on (r,c)
-    if owners[r, c] == EMPTY:
+    if owners[r][c] == EMPTY:
         return who_max >= 0                      # any piece will do
-    if owners[r, c] == 3 - who:                  # the other player's piece
-        return who_max > sizes[r, c]             # need a strictly larger one
+    if owners[r][c] == 3 - who:                  # the other player's piece
+        return who_max > sizes[r][c]             # need a strictly larger one
     return False                                 # own piece or obstacle
 
 
@@ -76,8 +76,8 @@ def threat_score(n):
 
 def piece_below_top(board, r, c, top_size): # what piece is revealed if the top piece at (r,c) moves
     for s in range(top_size - 1, -1, -1):      # next size down, then the one below
-        if board[r, c, s] != EMPTY:
-            return int(board[r, c, s])
+        if board[r][c][s] != EMPTY:
+            return int(board[r][c][s])
     return EMPTY       
 
 def winner_from_owners(owners, last_mover): # returns if someone won, equivalent to check_winner but reuses existing top_view
@@ -91,32 +91,30 @@ def winner_from_owners(owners, last_mover): # returns if someone won, equivalent
 # Can `who` fill `gap` with a reserve piece or a top piece NOT in `line`?"""
 def can_fill_from_outside(reserves, owners, sizes, line, gap, who):
     gr, gc = gap
-    if owners[gr, gc] == EMPTY:
+    if owners[gr][gc] == EMPTY:
         need = -1  # any size fits on an empty square
-    elif owners[gr, gc] == 3 - who:
-        need = sizes[gr, gc] # must be strictly larger than the piece there
+    elif owners[gr][gc] == 3 - who:
+        need = sizes[gr][gc] # must be strictly larger than the piece there
     else:
         return False # obstacle (or own piece)
     for size in (SMALL, MEDIUM, LARGE):
-        if size > need and reserves[who, size] > 0:
+        if size > need and reserves[who][size] > 0:
             return True
     for r in range(BOARD_SIZE):
         for c in range(BOARD_SIZE):
-            if (r, c) not in line and owners[r, c] == who and sizes[r, c] > need:
+            if (r, c) not in line and owners[r][c] == who and sizes[r][c] > need:
                 return True
     return False
 
 # returns how beneficial would be to lift the top piece at (r,c) for beneficiary? 
 # returns 2 for a strong trap (top piece cannot move, the opponent would win), 1 for weak trap and 0 for none
 def trap_level(board, owners, sizes, r, c, beneficiary, beneficiary_max):
-    if piece_below_top(board, r, c, sizes[r, c]) != beneficiary:
+    if piece_below_top(board, r, c, sizes[r][c]) != beneficiary:
         return 0
     level = 0
     for line in CELL_LINES[(r, c)]:
-        if any(owners[a, b] == OBSTACLE for a, b in line):
-            continue
         # count beneficiary's pieces in this line as if (r, c) were revealed
-        cnt = sum(1 for a, b in line if (a, b) == (r, c) or owners[a, b] == beneficiary)
+        cnt = sum(1 for a, b in line if (a, b) == (r, c) or owners[a][b] == beneficiary)
         if cnt == WIN_LENGTH:
             return 2  # lifting loses immediately
         if cnt == WIN_LENGTH - 1:
@@ -124,12 +122,34 @@ def trap_level(board, owners, sizes, r, c, beneficiary, beneficiary_max):
             for a, b in line:
                 if (a, b) == (r, c):
                     continue  # the square being uncovered
-                if owners[a, b] != beneficiary:
+                if owners[a][b] != beneficiary:
                     gap = (a, b) # the missing square
                     break 
             if can_fill(owners, sizes, gap[0], gap[1], beneficiary, beneficiary_max):
                 level = 1  # lifting gives them a winning threat
     return level
+
+def set_obstacle(board):
+    global OPEN_LINES, CELL_LINES
+    blocked = [] # squares with an obstacle
+    for r in range(BOARD_SIZE):
+        for c in range(BOARD_SIZE):
+            if board[r, c, 0] == OBSTACLE:
+                blocked.append((r, c))
+
+    OPEN_LINES = []  # every line without an obstacle
+    for l in LINES[WIN_LENGTH]:
+        if not any(cell in blocked for cell in l):
+            OPEN_LINES.append(l)
+
+    new_cell_lines = {}
+    for cell in CELL_LINES: # every square (r, c)
+        lines_through_cell = []
+        for l in OPEN_LINES:
+            if cell in l:
+                lines_through_cell.append(l)
+        new_cell_lines[cell] = lines_through_cell
+    CELL_LINES = new_cell_lines
 
 #---------------------------------------------------------------------------
 # HEURISTIC
@@ -148,6 +168,11 @@ def evaluate(board, reserves, player, opponent, turn = None, owners = None, size
 
     if owners is None: # Only recompute if the objects are not passed as argument (expensive computation)
         owners, sizes = top_view(board)
+    # convert to lists to  optimize
+    owners = owners.tolist(); 
+    sizes = sizes.tolist(); 
+    reserves = reserves.tolist(); 
+    board = board.tolist()
 
     score = 0
     line_value = (0, 2, 12, 80, 0) #points awarded for having (0, 1, 2, 3) squares in this line
@@ -167,10 +192,7 @@ def evaluate(board, reserves, player, opponent, turn = None, owners = None, size
     my_free_larges = 0
     their_free_larges = 0
 
-    for line in LINES[WIN_LENGTH]:
-        # a player can never win with a line that has an obstacle
-        if any(owners[r, c] == OBSTACLE for r, c in line):
-            continue
+    for line in OPEN_LINES: # open lines have no obstacle
 
         # Increment score by number of
 
@@ -184,17 +206,17 @@ def evaluate(board, reserves, player, opponent, turn = None, owners = None, size
         their_blockers_coverable = True  # can the opponent cover every one of my pieces here?
 
         for r, c in line:
-            if owners[r, c] == player:
+            if owners[r][c] == player:
                 my_count += 1
                 my_squares.append((r, c))
-                if can_be_covered(sizes[r, c], opp_max):
+                if can_be_covered(sizes[r][c], opp_max):
                     my_sum += 0.5
                 else:
                     my_sum += 1.0
                     their_blockers_coverable = False
-            elif owners[r, c] == opponent:
+            elif owners[r][c] == opponent:
                 their_count += 1
-                if can_be_covered(sizes[r, c], my_max):
+                if can_be_covered(sizes[r][c], my_max):
                     their_sum += 0.5
                 else:
                     their_sum += 1.0
@@ -209,19 +231,15 @@ def evaluate(board, reserves, player, opponent, turn = None, owners = None, size
                 score += SCORE_BLOCK_WEIGHT * line_value[my_count] * (my_sum / my_count)
             if their_blockers_coverable:
                 score -= SCORE_BLOCK_WEIGHT * line_value[their_count] * (their_sum / their_count) 
-        # elif their_count == 3 and my_count == 1:
-        #     r, c = my_squares[1]
-        #     if (piece_below_top(board, r, c, sizes[r,c]) != EMPTY):
-        #         pinned.add(r,c)
 
         if my_count == WIN_LENGTH - 1:
-            gap = next((r, c) for r, c in line if owners[r, c] != player)
+            gap = next((r, c) for r, c in line if owners[r][c] != player)
             my_line_gaps.add(gap)
             if can_fill_from_outside(reserves, owners, sizes, line, gap, player):
                 my_gaps.add(gap)
 
         if their_count == WIN_LENGTH - 1:
-            gap = next((r, c) for r, c in line if owners[r, c] != opponent)
+            gap = next((r, c) for r, c in line if owners[r][c] != opponent)
             their_line_gaps.add(gap)
             if can_fill_from_outside(reserves, owners, sizes, line, gap, opponent):
                     their_gaps.add(gap)
@@ -241,24 +259,22 @@ def evaluate(board, reserves, player, opponent, turn = None, owners = None, size
     # bonus for number of pieces visible on the board, penalty for 
     for r in range(BOARD_SIZE):
         for c in range(BOARD_SIZE):
-            owner = owners[r, c]
+            owner = owners[r][c]
             if owner == player:
-                score += int(sizes[r, c]) + 1
+                score += int(sizes[r][c]) + 1
                 t = trap_level(board, owners, sizes, r, c, opponent, opp_max)
-                score -= TRAP_BONUS[t] * (int(sizes[r, c]) + 1)     # my piece trapped: bad for me
-                if sizes[r, c] == LARGE and t == 0 and (r, c) not in their_line_gaps:
+                score -= TRAP_BONUS[t] * (int(sizes[r][c]) + 1)     # my piece trapped: bad for me
+                if sizes[r][c] == LARGE and t == 0 and (r, c) not in their_line_gaps:
                     my_free_larges += 1
             elif owner == opponent:
-                score -= int(sizes[r, c]) + 1
+                score -= int(sizes[r][c]) + 1
                 t = trap_level(board, owners, sizes, r, c, player, my_max)
-                score += TRAP_BONUS[t] * (int(sizes[r, c]) + 1)     # their piece trapped: good for me
-                if sizes[r, c] == LARGE and t == 0 and (r, c) not in my_line_gaps:
+                score += TRAP_BONUS[t] * (int(sizes[r][c]) + 1)     # their piece trapped: good for me
+                if sizes[r][c] == LARGE and t == 0 and (r, c) not in my_line_gaps:
                     their_free_larges += 1
 
-    # score += int(reserves[player, LARGE]) * 2
-    # score -= int(reserves[opponent, LARGE]) * 2
-    my_free_larges += int(reserves[player, LARGE])
-    their_free_larges += int(reserves[opponent, LARGE])
+    my_free_larges += int(reserves[player][LARGE])
+    their_free_larges += int(reserves[opponent][LARGE])
     score += FREE_LARGE_WEIGHT * (my_free_larges - their_free_larges)
     return score
 
@@ -283,13 +299,12 @@ def max_value(board, reserves, player, opponent, alpha, beta, depth, deadline, p
         return WIN_SCORE + depth # winning sooner is better
     if ply >= MAX_PLIES:
         return 0
+    if depth == 0:
+        return evaluate(board, reserves, player, opponent, turn = player, owners = owners, sizes = sizes)
     moves = get_valid_moves(board, reserves, player)
     if not moves and ALLOW_MOVES:
         return -(WIN_SCORE + depth)
-    if depth == 0:
-        # if has_winning_move(board, reserves, player, owners, sizes):
-        #     return WIN_SCORE - 1 
-        return evaluate(board, reserves, player, opponent, turn = player, owners = owners, sizes = sizes)
+
 
     for move in order_moves(board, moves, player):
         next_board, next_reserves = after(board, reserves, player, move)
@@ -398,6 +413,7 @@ class StudentAgent(Agent):
                player, opponent - your player number (1 or 2) and the other one.
         Agent.step in agents/agent.py explains each argument and the time limit.
         """
+        set_obstacle(board)
         deadline = time.perf_counter() + TIME_LIMIT
         ply = 2 * self.turn_count + player - 1
         self.turn_count += 1
