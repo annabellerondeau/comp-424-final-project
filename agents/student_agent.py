@@ -193,10 +193,7 @@ def evaluate(board, reserves, player, opponent, turn = None, owners = None, size
     their_free_larges = 0
 
     for line in OPEN_LINES: # open lines have no obstacle
-
-        # Increment score by number of
-
-        my_count = 0     # how many squares each side owns (integer)
+        my_count = 0     # how many squares each side owns
         their_count = 0    
         my_sum = 0.0        # same, but coverable pieces count 0.5
         their_sum = 0.0
@@ -209,9 +206,9 @@ def evaluate(board, reserves, player, opponent, turn = None, owners = None, size
             if owners[r][c] == player:
                 my_count += 1
                 my_squares.append((r, c))
-                if can_be_covered(sizes[r][c], opp_max):
+                if can_be_covered(sizes[r][c], opp_max): # coverable pieces get only 0.5
                     my_sum += 0.5
-                else:
+                else: # non-coverable pieces get 1
                     my_sum += 1.0
                     their_blockers_coverable = False
             elif owners[r][c] == opponent:
@@ -222,41 +219,39 @@ def evaluate(board, reserves, player, opponent, turn = None, owners = None, size
                     their_sum += 1.0
                     my_blockers_coverable = False
 
-        if their_count == 0 and my_count > 0: # opponent has no piece in this line
+        if their_count == 0 and my_count > 0: # opponent has no piece in this line but I do
             score += line_value[my_count] * (my_sum / my_count)
-        elif my_count == 0 and their_count > 0:
+        elif my_count == 0 and their_count > 0: # I have no piece in this line but the opponent does
             score -= line_value[their_count] * (their_sum / their_count)
-        elif my_count > 0 and their_count > 0:
-            if my_blockers_coverable: # if the opponent's pieces could be covered by mine, I could use this line
+        elif my_count > 0 and their_count > 0: # pieces from both players are on this line
+            if my_blockers_coverable: # if the opponent's pieces could be covered by mine, I could use this line so score increased
                 score += SCORE_BLOCK_WEIGHT * line_value[my_count] * (my_sum / my_count)
-            if their_blockers_coverable:
+            if their_blockers_coverable: # if my pieces could be covered by theirs,they could use this line so score decreased
                 score -= SCORE_BLOCK_WEIGHT * line_value[their_count] * (their_sum / their_count) 
 
-        if my_count == WIN_LENGTH - 1:
+        if my_count == WIN_LENGTH - 1: # 1 away from winning
             gap = next((r, c) for r, c in line if owners[r][c] != player)
             my_line_gaps.add(gap)
-            if can_fill_from_outside(reserves, owners, sizes, line, gap, player):
+            if can_fill_from_outside(reserves, owners, sizes, line, gap, player): # only add gaps that I can fill with pieces not already in the line
                 my_gaps.add(gap)
 
         if their_count == WIN_LENGTH - 1:
             gap = next((r, c) for r, c in line if owners[r][c] != opponent)
             their_line_gaps.add(gap)
-            if can_fill_from_outside(reserves, owners, sizes, line, gap, opponent):
-                    their_gaps.add(gap)
+            if can_fill_from_outside(reserves, owners, sizes, line, gap, opponent): # only add gaps that they can fill with pieces not already in the line
+                their_gaps.add(gap)
 
     # Update if the next move is a threat for the opponent
 
-    if turn == player and my_gaps:
+    if turn == player and my_gaps: # I could win!
         score += WINNING_THREAT
-    elif turn == opponent and their_gaps:
+    elif turn == opponent and their_gaps: # they could win
         score -= WINNING_THREAT
     else:
         score += threat_score(len(my_gaps))
         score -= threat_score(len(their_gaps))
 
-    # Larger visible pieces can cover more opposing pieces.  Prefer keeping
-    # large pieces in reserve slightly, so they remain available as replies.
-    # bonus for number of pieces visible on the board, penalty for 
+    # larger visible pieces can cover more opposing pieces so greater bonus 
     for r in range(BOARD_SIZE):
         for c in range(BOARD_SIZE):
             owner = owners[r][c]
@@ -275,7 +270,7 @@ def evaluate(board, reserves, player, opponent, turn = None, owners = None, size
 
     my_free_larges += int(reserves[player][LARGE])
     their_free_larges += int(reserves[opponent][LARGE])
-    score += FREE_LARGE_WEIGHT * (my_free_larges - their_free_larges)
+    score += FREE_LARGE_WEIGHT * (my_free_larges - their_free_larges) # bonus for my free larges but penalty for their free larges
     return score
 
 #---------------------------------------------------------------------------
@@ -292,10 +287,8 @@ def max_value(board, reserves, player, opponent, alpha, beta, depth, deadline, p
     owners, sizes = top_view(board)
     winner = winner_from_owners(owners, opponent) 
     if winner == opponent:
-        #return -WIN_SCORE
         return -(WIN_SCORE + depth) # losing sooner (more depth left) is worse
     if winner == player:
-        #return WIN_SCORE
         return WIN_SCORE + depth # winning sooner is better
     if ply >= MAX_PLIES:
         return 0
@@ -329,8 +322,6 @@ def min_value(board, reserves, player, opponent, alpha, beta, depth, deadline, p
     if not moves and ALLOW_MOVES:
         return WIN_SCORE + depth
     if depth == 0:
-        # if has_winning_move(board, reserves, opponent, owners, sizes):
-        #     return -(WIN_SCORE - 1)
         return evaluate(board, reserves, player, opponent, turn = opponent, owners = owners, sizes = sizes)
 
     for move in order_moves(board, moves, opponent):
@@ -384,7 +375,7 @@ def order_moves(board, moves, who):
     owners, sizes = top_view(board)
     def priority(m):
         r, c = m.dest
-        p = m.size # prioritiz bigger pieces first
+        p = m.size # prioritize bigger pieces first
         if owners[r, c] == 3 - who: # covering an opponent piece (attacks / blocks)
             p += 10
         if m.src is None: # placements before board moves
