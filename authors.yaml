@@ -1,10 +1,10 @@
-- name: "Goh Rui Jie Ryan"
-  mcgill_id: "261360067"
-  email: "rui.goh@mail.mcgill.ca"
-  
 - name: "Annabelle Huynh-Rondeau"
   mcgill_id: "261112355"
   email: "annabelle.huynh-rondeau@mail.mcgill.ca"
+
+- name: "Goh Rui Jie Ryan"
+  mcgill_id: "261360067"
+  email: "rui.goh@mail.mcgill.ca"
   
 - name: "Zifei Ni"
   mcgill_id: "261078205"
